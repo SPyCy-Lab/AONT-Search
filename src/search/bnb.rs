@@ -3,11 +3,11 @@ use std::collections::{HashMap, HashSet};
 
 use crate::config::SearchConfig;
 use crate::field::FiniteFieldOps;
-use crate::hamming::{build_hamming_map, generate_tuples, order_tuples};
-use crate::linearity::is_linear_aont;
-use crate::mapping_io::OutputFiles;
-use crate::search::feasible_candidates_at_level;
-use crate::time_estimator::{
+use crate::analysis::hamming::{build_hamming_map, generate_tuples, order_tuples};
+use crate::analysis::linearity::is_linear_aont;
+use crate::io::mapping_io::OutputFiles;
+use crate::search::search::feasible_candidates_at_level;
+use crate::search::time_estimator::{
     ProgressTracker, estimate_complexity, estimate_search_tree_randomly, print_random_tree_estimate,
 };
 use crate::types::{Mapping, Tuple, TupleSet};

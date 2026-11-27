@@ -1,40 +1,93 @@
 # AONT Search
 
-A Rust research codebase for enumerating **All-Or-Nothing Transforms (AONTs)** and investigating their **differential uniformity**. It includes branch-and-bound enumeration for small parameters, a randomized search based on coordinate-wise permutations of linear AONTs, exact differential-uniformity verifiers, and statistical experiments.
+Rust research code for **All-Or-Nothing Transforms (AONTs)** over finite fields. It:
 
-The main executable is configured by editing `src/main.rs` and separate binaries are used to run the statistical experiments.
+- enumerates small AONTs exhaustively (branch and bound),
+- searches for AONTs with low **differential uniformity** (Δ) and low **maximum Walsh magnitude**,
+- verifies those values exactly on CPU, Apple Metal or NVIDIA CUDA,
+- runs statistical experiments over random candidates.
 
-## Features
+Candidates have the form `F(x) = π₂(π₁(x) · M)`, where `M` is an invertible matrix built from a Cauchy matrix, so `x ↦ xM` is a linear AONT (the worked examples use `M⁻¹`), and `π₁`, `π₂` apply an independent permutation of `GF(q)` to each coordinate.
 
-- **Branch-and-bound enumeration:** enumerate AONTs for small `(t,s,q)` parameters, with optional differential-uniformity analysis and column-wise permutation equivalence checks.
-- **Randomized search:** start with a linear AONT from a Cauchy matrix, independently permute input and output coordinates, and screen candidates using a subset of differential-distribution-table (DDT) rows.
-- **Exact verification:** compute the full differential uniformity of a selected candidate using the serial CPU verifier or, on macOS, the Metal verifier.
-- **Statistical experiments:** generate independent random permutation sets, compute exact differential uniformity for each, and report mean, sample standard deviation, median, minimum, and maximum.
-- **Reproducible examples:** `permutations_with_low_delta.txt` contains saved input/output permutations and reported differential uniformities.
+## Contents
 
-## Requirements and installation
+- [Where to look](#where-to-look)
+- [Repository layout](#repository-layout)
+- [Building](#building)
+- [1. Branch-and-bound enumeration](#1-branch-and-bound-enumeration)
+- [2. Randomized search and exact Δ / Walsh verification](#2-randomized-search-and-exact-δ--walsh-verification)
+- [3. Δ statistics](#3-δ-statistics)
+- [4. Walsh statistics and search](#4-walsh-statistics-and-search)
+- [5. Worked examples](#5-worked-examples)
+- [Results](#results)
+- [Reproducing a reported value](#reproducing-a-reported-value)
 
-- Rust toolchain supporting **edition 2024**, with Cargo.
-- Dependencies declared in `Cargo.toml`: `ark-ff`, `rand`, `rayon`, and `metal`.
-- Apple Metal is used by the macOS GPU verifier and `delta_statistics` binary. The CUDA verifier and `delta_statistics_cuda` binary target Linux with NVIDIA CUDA; building/running them additionally requires an appropriate CUDA toolchain and working CUDA integration. **The provided `Cargo.toml` does not by itself document or configure the CUDA build/linking steps.**
+## Where to look
 
-From the repository root:
+| I want to… | Go to |
+|---|---|
+| See the best permutations found | [`results/best_permutations/`](results/best_permutations) |
+| See the statistics behind the paper's tables | [`results/delta_statistics/`](results/delta_statistics), [`results/walsh_statistics/`](results/walsh_statistics) |
+| Check Δ and Walsh values by hand on small examples | [`results/worked_examples.txt`](results/worked_examples.txt) |
+| Re-verify a reported Δ or Walsh value | [Reproducing a reported value](#reproducing-a-reported-value) |
+| Read the core algorithms | [`src/search/`](src/search), [`src/verify/`](src/verify), [`src/walsh/`](src/walsh) |
+
+## Repository layout
+
+```
+src/
+  main.rs            Entry point for enumeration, randomized search and exact Δ / Walsh verification (edit, then run)
+  lib.rs             Library root
+  config.rs          Branch-and-bound settings
+  field.rs           Finite-field arithmetic, GF(4), Cauchy matrices
+  types.rs           Shared type aliases
+  search/            Branch and bound (bnb, search), time estimation, sampled randomized search
+  analysis/          Differential uniformity, linearity, Hamming utilities, equivalence checks
+  verify/            Exact Δ verifiers: serial CPU, Metal (macOS), CUDA (Linux); search-result checks
+  walsh/             Reference Walsh transform, FFT version, sampled search, experiment helpers
+  io/                Reading and writing mapping files
+  bin/               Stand-alone experiment programs (see below)
+kernels/
+  metal/             Metal Δ shader (used by src/verify) and the stand-alone Walsh program
+  cuda/              CUDA Δ kernel (linked by src/verify) and the stand-alone Walsh program
+results/             Curated results (committed)
+output/              Default location for new run output (git-ignored, created on demand)
+```
+
+### Programs
+
+| Program | Platform | Purpose |
+|---|---|---|
+| `aont-search` (`src/main.rs`) | any; Metal option on macOS | Enumeration, randomized Δ search, exact Δ and Walsh verification |
+| `delta_statistics` | macOS (Metal) | Exact Δ over 100 random candidates |
+| `delta_statistics_cuda` | Linux (CUDA) | Same as above on an NVIDIA GPU |
+| `aont_worked_examples` | any | Writes the fully worked small examples |
+| `walsh_export_mapping` | any | Writes one random candidate as a binary mapping file |
+| `kernels/metal/walsh_metal.swift` | macOS | Walsh statistics and search on the GPU |
+| `kernels/cuda/walsh_cuda.cu` | Linux | Walsh statistics and search on the GPU |
+
+## Building
+
+Requires Rust with **edition 2024** support. Dependencies: `ark-ff`, `rand`, `rayon`, `rustfft`, and `metal` (macOS only).
 
 ```bash
 cargo build --release --bin aont-search
 ```
 
-Platform-specific modules and dependencies may require adjustments when building outside macOS; do not assume the same build works unmodified on Linux.
+```bash
+cargo test --release --lib
+```
+
+Build programs one at a time with `--bin`. Running `cargo build` for all targets on macOS fails on `delta_statistics_cuda`, which only builds on Linux.
+
+**CUDA:** `Cargo.toml` does not compile or link `kernels/cuda/cuda_flat_verifier.cu`. On Linux you must build that file with `nvcc` and link it yourself before `delta_statistics_cuda` will link.
 
 ## 1. Branch-and-bound enumeration
 
-Open `src/main.rs` and find the section **BRANCH AND BOUND SEARCH TO ENUMERATE AONTS**.
-
-### Choose a field
-
-The included example defines `GF(3)` with Arkworks:
+Edit the **BRANCH AND BOUND SEARCH TO ENUMERATE AONTS** section of [`src/main.rs`](src/main.rs):
 
 ```rust
+// Field: GF(3). Change modulus, generator, type and q together.
 #[derive(MontConfig)]
 #[modulus = "3"]
 #[generator = "2"]
@@ -42,187 +95,158 @@ pub struct F3Config;
 pub type F3 = Fp64<MontBackend<F3Config, 1>>;
 let field = ArkPrimeField::<F3>::new(F3::from(2u64));
 let q = 3usize;
-```
 
-To use a different prime field, update the modulus, generator, field type, and `q` consistently. The source also gives examples for `GF(4)` (using `Gf4`) and `GF(5)`.
-
-### Set parameters and enable enumeration
-
-```rust
 let t = 2usize;
 let s = 3usize;
 
 let run_bnb = true;
-let run_bnb_du_analysis = false;
-let run_bnb_equivalence = false;
+let run_bnb_du_analysis = false; // Δ of each nonlinear AONT found
+let run_bnb_equivalence = false; // are nonlinear AONTs coordinate permutations of linear ones?
 ```
 
-The two optional checks run only after enumeration, and only if the relevant mappings were found.
+The end of `main.rs` shows `GF(4)` (`Gf4`) and `GF(5)` alternatives.
 
-### Configure the search
-
-```rust
-let mut config = SearchConfig::new(t, s);
-config.fix_zero = true;
-config.first_nonlinear_to_keep = 5;
-config.progress_report_interval = 1_000_000;
-config.estimator_samples = 5_000;
-```
-
-| Setting | Purpose |
+| `SearchConfig` field | Meaning |
 |---|---|
-| `fix_zero` | Restrict enumeration to mappings satisfying `f(0)=0`; results are normalized representatives, not the unnormalized total. |
-| `first_nonlinear_to_keep` | Number of nonlinear examples retained in memory; output files are handled separately. |
-| `progress_report_interval` | Number of visited branches between progress reports. |
-| `estimator_samples` | Number of randomized paths used for search-tree estimation. |
-
-Run the main executable:
+| `fix_zero` | Only enumerate maps with `f(0)=0`, so counts are normalized representatives |
+| `first_nonlinear_to_keep` | Nonlinear examples kept in memory; every mapping is still written to file |
+| `progress_report_interval` | Branches between progress messages |
+| `estimator_samples` | Random paths used to estimate the search-tree size |
 
 ```bash
 cargo run --release --bin aont-search
 ```
 
-The enumeration writes `linear.txt` and `nonlinear.txt` according to the search configuration. Optional analysis may produce `nonlinear_differential_uniformity.txt`. Output paths and existing files should be checked before rerunning experiments.
+Output goes to `output/linear.txt` and `output/nonlinear.txt`. If Δ analysis is enabled, it also writes `output/nonlinear_differential_uniformity.txt`.
 
-## 2. Randomized search for low differential uniformity
+## 2. Randomized search and exact Δ / Walsh verification
 
-In the second part of `src/main.rs`, find the section **RANDOMIZED SEARCH AND FULL DIFFERENTIAL UNIFORMITY VERIFICATION**. This part has its **own** field and dimension settings, independent of the BnB section.
+Edit the **RANDOMIZED SEARCH AND EXACT DELTA / WALSH VERIFICATION** section of [`src/main.rs`](src/main.rs). This section has its own field and `s`, separate from section 1. The example uses `GF(11)`, `s = 4`. The Cauchy construction needs **`q ≥ 2s`**.
 
-The example uses `GF(11)` with `s=4`. It constructs a Cauchy matrix from two disjoint symbol sets:
-
-```rust
-let a: Vec<Symbol> = (0..s).collect();
-let b: Vec<Symbol> = (s..2 * s).collect();
-let matrix = cauchy_matrix(&a, &b, &field);
-```
-
-This particular construction requires **`q >= 2*s`**.
-
-Enable the search and configure it:
-
-```rust
-let run_random_search = true;
-let run_exact_verification = false;
-
-let random_config = SampledRandomSearchConfig {
-    max_trials: 100_000,
-    sampled_rows: 10_000,
-    seed: 123_456,
-    output_path: format!("sampled_s{s}_q{q}.txt"),
-    progress_interval: 1_000,
-};
-```
-
-The search independently selects coordinate-wise input and output permutations and evaluates candidates using sampled DDT rows. **The sampled maximum is only a lower bound on exact differential uniformity**; it is not an exact result. Saved promising candidates should be checked using the full verifier.
-
-Run the same main executable:
-
-```bash
-cargo run --release --bin aont-search
-```
-
-## 3. Exact differential-uniformity verification
-
-In the same section of `src/main.rs`, set:
-
-```rust
-let run_random_search = false;
-let run_exact_verification = true;
-let use_metal = false; // true for the macOS Metal verifier
-```
-
-Set the field size and `s` to match the candidate. Copy the `input_perms` and `output_perms` vectors from `permutations_with_low_delta.txt` into the corresponding arrays in `src/main.rs`.
-
-The current example is for `q=11, s=4` and records a candidate with **Δ = 23**. For a different parameter set, **replace both permutation arrays**: there must be `s` input and `s` output permutations, each containing the `q` symbols exactly once.
-
-- With `use_metal = false`, `serial_flat_verify` runs on the CPU; `cpu_progress_interval` controls reporting.
-- With `use_metal = true` on macOS, `metal_flat_verify` runs on the GPU; `metal_batch_size` controls the batch size.
-
-Run:
-
-```bash
-cargo run --release --bin aont-search
-```
-
-This is an **exact** verification of the specified candidate, not a proof that its differential uniformity is minimal among all AONTs with the same parameters.
-
-## 4. Statistical experiments
-
-The statistical binaries independently generate `s` input and `s` output permutations for each trial, using Rust's `shuffle` functionality. They calculate the **exact** differential uniformity for every candidate (rather than screening candidates by sampled rows). By default both binaries use `TRIALS = 100`.
-
-Each experiment records every trial's differential uniformity, a maximizing input/output difference, the input/output permutations, and elapsed time. Final statistics include the mean, standard deviation, median, minimum, and maximum.
-
-### Apple Metal (macOS)
-
-File: `src/bin/delta_statistics.rs`.
-
-```bash
-cargo run --release --bin delta_statistics -- 11 4
-```
-
-The first argument is `q` and the second is `s`. The file currently dispatches the prime fields `7, 11, 13, 17, 23, 31, 43, 257`. The batch size is configured in the source with `BATCH_SIZE = 8`.
-
-### NVIDIA CUDA (Linux)
-
-File: `src/bin/delta_statistics_cuda.rs`.
-
-```bash
-cargo run --release --bin delta_statistics_cuda -- 47 4
-```
-
-This command assumes that the repository's CUDA code has been correctly built and linked on a compatible Linux/NVIDIA system; the supplied Cargo manifest alone is not sufficient to verify that setup. This binary currently dispatches `7, 11, 13, 17, 23, 31, 43, 47, 257`, and uses `BATCH_SIZE = 16`.
-
-Both programs require `q >= 2*s` for their Cauchy construction. To change the number of trials, edit `TRIALS` near the top of the appropriate source file.
-
-**Output location:** each binary creates a file in the *current working directory*:
-
-```text
-delta_statistics_s4_q11.txt
-delta_statistics_cuda_s4_q47.txt
-```
-
-The existing `Delta_statistics/` directory contains saved experiment records. The programs do **not** automatically write into that directory. Output files with the same name are overwritten when a new experiment starts, so back up existing results before rerunning.
-
-## 5. Results and saved permutations
-
-- `linear.txt`, `nonlinear.txt`: enumeration output.
-- `nonlinear_differential_uniformity.txt`: differential-uniformity analysis of enumerated nonlinear mappings.
-- `permutations_with_low_delta.txt`: recorded low-Δ candidate permutations, grouped by `(s,q)`; use them with the exact verifier to reproduce individual values.
-- `Delta_statistics/`: saved results from the independent random-permutation experiments. The filename identifies the field size and number of coordinates; the `cuda` prefix distinguishes CUDA runs.
-
-The saved permutations allow verification of the reported value for that particular construction.
-
-## 6. Source-code guide
-
-| File | Role |
+| Switch | Effect |
 |---|---|
-| `src/main.rs` | Editable entry point for enumeration, sampled randomized search, and exact verification |
-| `src/bnb.rs`, `src/search.rs`, `src/config.rs` | Enumeration and search configuration |
-| `src/field.rs` | Finite-field operations and matrix constructions |
-| `src/sampled_random_search.rs` | Parallel randomized candidate screening |
-| `src/serial_flat_verifier.rs` | Serial exact differential-uniformity verifier |
-| `src/metal_flat_verifier.rs`, `.metal` | Apple Metal verifier and shader |
-| `src/cuda_flat_verifier.rs`, `.cu` | CUDA verifier and kernel |
-| `src/bin/delta_statistics.rs` | Metal statistical experiment executable |
-| `src/bin/delta_statistics_cuda.rs` | CUDA statistical experiment executable |
-| `src/differential_uniformity.rs` | Differential-uniformity analysis for enumerated mappings |
-| `src/equivalence.rs`, `src/linearity.rs` | Equivalence and linearity analysis |
-| `src/mapping_io.rs`, `src/types.rs` | Mapping I/O and shared types |
-| `src/hamming.rs`, `src/time_estimator.rs` | Hamming-distance utilities and search-time estimation |
-| `src/verify_search_result.rs` | Utilities for constructing/checking search-result mappings |
-| `src/lib.rs` | Library module exports |
+| `run_random_search = true` | Screen random candidates using `sampled_rows` rows of the difference table. Writes the best candidates to `output/sampled_s{s}_q{q}.txt`. The sampled value is only a **lower bound** on Δ. |
+| `run_exact_verification = true` | Compute the exact Δ of the candidate (`input_perms` / `output_perms`) in section 4 of `main.rs` |
+| `use_metal = true` | Run Δ verification on the Metal GPU (macOS; `metal_batch_size`). Otherwise it runs on the CPU (`cpu_progress_interval`). |
+| `run_walsh_verification = true` | Compute `max over a and b≠0 of \|W(a,b)\|` for the same candidate. Every mask pair is checked in Float64 on the CPU (FFT over `a`, parallel over `b`). `q` must be an odd prime. |
 
-## 7. Reproducing an example
+```bash
+cargo run --release --bin aont-search
+```
 
-To verify the saved `(s=4, q=11)` example:
+Exact verification gives the true value for that one candidate. It does not prove that no better AONT exists.
 
-1. In the randomized-search/verification section of `src/main.rs`, keep the `GF(11)` field and set `s=4`.
-2. Set `run_random_search = false` and `run_exact_verification = true`.
-3. Use the supplied `input_perms` and `output_perms` (or copy them from `permutations_with_low_delta.txt`).
-4. Set `use_metal = false` for serial verification, or `true` for macOS Metal verification.
-5. Run `cargo run --release --bin aont-search` and inspect the reported differential uniformity; the recorded candidate has `Δ = 23`.
+The Walsh check costs about `q^(2s)` operations. `(4, 11)` takes under a second, and cases up to roughly `q^s ≈ 10^5` are practical on a CPU. Larger cases, such as `(6, 13)` or `(4, 47)`, need the GPU programs in [section 4](#4-walsh-statistics-and-search).
 
-For statistical reproduction, use the appropriate binary and inspect its per-trial output. The binaries currently use `thread_rng()`, so rerunning an experiment generates new random permutations and will not reproduce the *same sequence of trials*.
+> **Symbol labels differ between the two checks.** The Δ code (`ArkPrimeField`) gives field element `g^(k−1)` the label `k`, where `g` is the generator. The Walsh code gives the integer `k` the label `k`, as the GPU Walsh programs do. The same permutation lists therefore describe *different* functions in the two checks. Verify `low_delta.txt` entries with the Δ check and `low_walsh.txt` entries with the Walsh check.
+
+## 3. Δ statistics
+
+Each trial draws fresh random `π₁`, `π₂` and computes the **exact** Δ. Every run has `TRIALS = 100`, set at the top of each source file. Arguments are `<q> <s>`.
+
+```bash
+cargo run --release --bin delta_statistics -- 11 4        # macOS / Metal, q ∈ {7,11,13,17,23,31,43,257}
+```
+
+```bash
+cargo run --release --bin delta_statistics_cuda -- 47 4   # Linux / CUDA, adds q = 47
+```
+
+Each file records Δ, a maximizing difference pair, the permutations and the time for every trial, followed by the mean, standard deviation, median, min and max. Output goes to `output/delta_statistics/s{s}_q{q}.txt` (with a `_cuda` suffix for CUDA runs) and replaces any file of the same name. Trials use `thread_rng()`, so a rerun produces a different set of trials.
+
+## 4. Walsh statistics and search
+
+The Walsh programs are stand-alone, not part of Cargo. Both accept `(q, s)` ∈ {(11,4), (11,5), (13,4), (13,5), (13,6), (17,4), (31,4), (43,4), (47,4), (257,2)}.
+
+```bash
+swiftc -O -framework Metal kernels/metal/walsh_metal.swift -o walsh_metal
+```
+
+```bash
+./walsh_metal stats --q 11 --s 4 --trials 100 --seed 12345
+```
+
+```bash
+nvcc -O3 -std=c++17 -arch=sm_120 kernels/cuda/walsh_cuda.cu -o walsh_cuda
+```
+
+```bash
+./walsh_cuda stats --q 11 --s 4 --trials 100 --seed 12345
+```
+
+- `stats` records the maximum Walsh magnitude of each random candidate.
+- `search` screens candidates on a sample of output masks (`--sample-masks`), then evaluates the best one on every mask.
+- `linear-test` (Metal only) evaluates the unpermuted linear map.
+- Options: `--batch`, `--seed`, `--output FILE`, `--best-mapping FILE.bin`, `--progress`, `--verify-winner` (re-checks the winner in Float64 on the CPU).
+
+The GPU computes in Float32. Both programs write their report and best mapping to the current directory unless `--output` / `--best-mapping` are given.
+
+The Rust library has the matching reference implementation (`src/walsh/walsh_transform.rs`), an FFT version (`walsh_fft.rs`, used by `main.rs`) and unit tests. One test re-verifies the reported `(4, 11)` value of 813. `walsh_export_mapping` writes a single random candidate in the same binary format:
+
+```bash
+cargo run --release --bin walsh_export_mapping -- 47 4 12345 mapping.bin   # args: p s seed file
+```
+
+## 5. Worked examples
+
+`aont_worked_examples` computes Δ and the full Walsh spectrum exhaustively for three small bijections, `GF(5)²`, `GF(7)³` and `GF(8)³`. It then repeats the extremal cases by hand so a reader can check them.
+
+```bash
+cargo run --release --bin aont_worked_examples -- all --format full --output results/worked_examples.txt
+```
+
+`--format` is `summary` (default), `detailed` or `full`. The output goes to stdout if `--output` is omitted.
+
+## Results
+
+| Path | Contents |
+|---|---|
+| `results/best_permutations/low_delta.txt` | Lowest-Δ candidate for each `(s, q)`, as `input_perms` / `output_perms` Rust literals ready to paste into `main.rs` |
+| `results/best_permutations/low_walsh.txt` | Lowest-maximum-Walsh candidate for each `(s, q)`, in the same format |
+| `results/delta_statistics/s{s}_q{q}[_cuda].txt` | Per-trial records and summary for the Δ experiments |
+| `results/walsh_statistics/s{s}_q{q}.txt` | Per-trial records and summary for the Walsh experiments |
+| `results/worked_examples.txt` | Output of `aont_worked_examples all --format full` |
+
+Best values recorded:
+
+| (s, q) | (4,11) | (5,11) | (4,13) | (5,13) | (6,13) | (4,17) | (4,31) | (4,43) | (4,47) | (2,257) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| min Δ | 23 | 84 | 27 | 111 | 541 | 33 | 50 | 47 | 53 | 11 |
+| min max\|W\| | 813 | 6867 | 1384 | 11839 | 101380 | 2607 | 11352 | 21836 | 27063 | 1139 |
+
+New runs write to `output/` and never overwrite `results/`. To keep a result, copy it into `results/` yourself.
+
+## Reproducing a reported value
+
+Both checks use the candidate in section 4 of the randomized-search part of [`src/main.rs`](src/main.rs). Set the field and `s` (step 1 below), paste the permutations, turn on one check, and run:
+
+```bash
+cargo run --release --bin aont-search
+```
+
+Set `run_bnb = false` first if you only want the check.
+
+**Δ = 23 for (s = 4, q = 11)**
+
+1. Keep `GF(11)` and `s = 4`.
+2. Set `run_random_search = false`, `run_exact_verification = true`, `run_walsh_verification = false`.
+3. Use the `(s=4, q=11)` permutations from `results/best_permutations/low_delta.txt`. The example already in `main.rs` is this candidate.
+4. Choose `use_metal` (macOS GPU) or the CPU verifier. The reported Δ should be 23.
+
+**max |W| = 813 for (s = 4, q = 11)**
+
+1. Keep `GF(11)` and `s = 4`.
+2. Set `run_exact_verification = false` and `run_walsh_verification = true`.
+3. Replace `input_perms` / `output_perms` with the `(s=4, q=11)` entry of `results/best_permutations/low_walsh.txt`.
+4. The output should be `max |W(a,b)| = 813.343537`, with `a = [0, 5, 6, 0]` and `b = [3, 0, 1, 1]`. The file records this value rounded down to 813.
+
+The same check is automated as a test:
+
+```bash
+cargo test --release --lib reported_walsh
+```
+
+For other `(s, q)`, change the field and `s` in the same way. Each list needs `s` input and `s` output permutations of `{0, …, q−1}`.
 
 ## Citation
 

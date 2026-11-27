@@ -1,16 +1,18 @@
-use aont_search::bnb::enumerate_aonts;
+use aont_search::search::bnb::enumerate_aonts;
 use aont_search::config::SearchConfig;
-use aont_search::differential_uniformity::analyze_default_nonlinear_file;
-use aont_search::equivalence::check_nonlinear_are_columnwise_perms_of_linear;
+use aont_search::analysis::differential_uniformity::analyze_default_nonlinear_file;
+use aont_search::analysis::equivalence::check_nonlinear_are_columnwise_perms_of_linear;
 use aont_search::field::{cauchy_matrix, ArkPrimeField,};
-use aont_search::sampled_random_search::{
+use aont_search::search::sampled_random_search::{
     parallel_sampled_random_search, SampledRandomSearchConfig,
 };
 use aont_search::types::{Symbol};
-use aont_search::serial_flat_verifier::serial_flat_verify;
+use aont_search::verify::serial_flat_verifier::serial_flat_verify;
+use aont_search::walsh::experiment;
+use aont_search::walsh::walsh_fft::maximum_walsh_magnitude_fft;
 // Apple Metal only: comment out this import and its block on other platforms.
 #[cfg(target_os = "macos")]
-use aont_search::metal_flat_verifier::metal_flat_verify;
+use aont_search::verify::metal_flat_verifier::metal_flat_verify;
 
 fn main() -> std::io::Result<()> {
     use ark_ff::{Fp64, MontBackend, MontConfig};
@@ -93,7 +95,7 @@ fn main() -> std::io::Result<()> {
     }
 
     // ============================================================
-    // RANDOMIZED SEARCH AND FULL DIFFERENTIAL UNIFORMITY VERIFICATION
+    // RANDOMIZED SEARCH AND EXACT DELTA / WALSH VERIFICATION
     // ============================================================
 
     // ============================================================
@@ -115,7 +117,8 @@ fn main() -> std::io::Result<()> {
     // ============================================================
     // These are independent switches. Turn on only what you need.
     let run_random_search = false;
-    let run_exact_verification = true;
+    let run_exact_verification = true; // exact Delta of the candidate in section 4
+    let run_walsh_verification = true; // max |W(a,b)| of the candidate in section 4 (odd prime q)
 
     // ============================================================
     // 3. RANDOMIZED SEARCH SETTINGS
@@ -126,17 +129,21 @@ fn main() -> std::io::Result<()> {
         max_trials: 100_000,
         sampled_rows: 10_000,
         seed: 123_456,
-        output_path: format!("sampled_s{s}_q{q}.txt"),
+        output_path: format!("output/sampled_s{s}_q{q}.txt"),
         progress_interval: 1_000,
     };
 
     // ============================================================
-    // 4. EXACT VERIFICATION SETTINGS
+    // 4. CANDIDATE TO VERIFY
     // ============================================================
-    // Replace these identity permutations with the saved input/output
-    // permutations of a candidate to verify its exact Delta.
-    // The permutations bleow give a Delta of 23 for s=4 and q = 11.
-    // you can find more verified permutation in the file "permutations_with_low_delta.txt"
+    // Both exact checks read the permutations below. Paste a candidate from
+    // results/best_permutations/ and enable the matching check:
+    //   low_delta.txt  -> run_exact_verification  (reported Delta)
+    //   low_walsh.txt  -> run_walsh_verification  (reported max |W|)
+    // Use each file only with its own check: the Delta code labels field
+    // symbols by generator powers, the Walsh code by integers, so the same
+    // lists describe different functions in the two checks.
+    // The example below is the s=4, q=11 candidate from low_delta.txt (Delta = 23).
     let input_perms = vec![
         vec![8, 1, 6, 4, 3, 9, 2, 0, 7, 10, 5],
         vec![7, 10, 3, 6, 5, 9, 8, 4, 2, 0, 1],
@@ -159,7 +166,7 @@ fn main() -> std::io::Result<()> {
     // 5. CONSTRUCT A LINEAR AONT FOR SEARCH / VERIFICATION
     // ============================================================
     // A Cauchy matrix requires 2s distinct field elements (q >= 2s).
-    if run_random_search || run_exact_verification {
+    if run_random_search || run_exact_verification || run_walsh_verification {
         assert!(q >= 2 * s, "Cauchy construction requires q >= 2s");
         let a: Vec<Symbol> = (0..s).collect();
         let b: Vec<Symbol> = (s..2 * s).collect();
@@ -197,6 +204,45 @@ fn main() -> std::io::Result<()> {
                 );
                 println!("{result:#?}");
             }
+        }
+
+        // ========================================================
+        // 8. RUN FULL WALSH VERIFICATION
+        // ========================================================
+        // Computes max over a and b != 0 of |W(a,b)|, where
+        // W(a,b) = sum_x zeta_q^(<b,F(x)> - <a,x>). Every mask pair is
+        // checked (FFT over a, parallel over b) in Float64.
+        // Cost grows as q^(2s): fine for q^s up to ~10^5 on a CPU; larger
+        // cases need the GPU programs in kernels/.
+
+        // The example below is the s=4, q=11 candidate from low_walsh.txt (W_max = 813).
+        let input_perms = vec![
+            vec![9, 5, 1, 0, 7, 10, 8, 3, 4, 2, 6],
+            vec![5, 8, 3, 0, 10, 9, 7, 2, 1, 4, 6],
+            vec![0, 9, 7, 2, 10, 1, 8, 3, 5, 4, 6],
+            vec![5, 8, 9, 4, 1, 7, 2, 0, 10, 3, 6],
+        ];
+
+        let output_perms = vec![
+            vec![5, 3, 0, 1, 6, 2, 8, 10, 4, 9, 7],
+            vec![4, 7, 8, 5, 0, 6, 2, 1, 9, 3, 10],
+            vec![9, 2, 4, 3, 8, 5, 1, 7, 6, 10, 0],
+            vec![1, 7, 8, 9, 10, 2, 0, 5, 3, 6, 4],
+        ];
+
+        if run_walsh_verification {
+            println!("\n=== Exact Walsh maximum: q={q}, s={s} ===");
+            let start = std::time::Instant::now();
+            // Integer labels (symbol k = k mod q), as used by the GPU Walsh
+            // programs; this is NOT the symbol labelling of `field` above.
+            experiment::validate(q, s);
+            let walsh_matrix = experiment::cauchy(q, s);
+            let mapping = experiment::mapping(q, s, &walsh_matrix, &input_perms, &output_perms);
+            let result = maximum_walsh_magnitude_fft(&mapping, q, s);
+            println!("max |W(a,b)| = {:.6}", result.magnitude);
+            println!("input mask a  = {:?}", result.input_mask);
+            println!("output mask b = {:?}", result.output_mask);
+            println!("elapsed       = {:.3?}", start.elapsed());
         }
     }
 

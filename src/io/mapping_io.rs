@@ -14,6 +14,8 @@ pub struct OutputFiles {
 
 impl OutputFiles {
     pub fn create(config: &SearchConfig) -> std::io::Result<Self> {
+        super::ensure_parent_dir(&config.linear_output)?;
+        super::ensure_parent_dir(&config.nonlinear_output)?;
         let linear = OpenOptions::new()
             .create(true)
             .write(true)

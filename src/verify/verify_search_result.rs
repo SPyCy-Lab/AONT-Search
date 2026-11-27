@@ -1,4 +1,4 @@
-use crate::differential_uniformity::differential_uniformity;
+use crate::analysis::differential_uniformity::differential_uniformity;
 use crate::field::{FieldMatrix, FiniteFieldOps};
 use crate::types::{Mapping, Symbol, Tuple};
 /// The verifier in this file is for Testing, and very slow in actual usage.

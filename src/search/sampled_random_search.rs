@@ -59,7 +59,7 @@ impl Default for SampledRandomSearchConfig {
             seed: 12345,
 
             output_path:
-                "sampled_random_search_bests.txt"
+                "output/sampled_random_search_bests.txt"
                     .to_string(),
 
             progress_interval: 100,
@@ -1274,6 +1274,7 @@ pub fn parallel_sampled_random_search(
     // Output file
     // ========================================================
 
+    crate::io::ensure_parent_dir(&config.output_path)?;
     let file =
         OpenOptions::new()
             .create(true)

@@ -11,7 +11,7 @@ use rand::{seq::SliceRandom, thread_rng};
 use aont_search::{
     field::{ArkPrimeField, FiniteFieldOps},
     types::Symbol,
-    metal_flat_verifier::metal_flat_verify,
+    verify::metal_flat_verifier::metal_flat_verify,
     field::cauchy_matrix,
 };
 
@@ -152,8 +152,9 @@ fn run_experiment(
         ).into());
     }
 
-    let filename = format!("delta_statistics_s{s}_q{q}.txt");
+    let filename = format!("output/delta_statistics/s{s}_q{q}.txt");
 
+    aont_search::io::ensure_parent_dir(&filename)?;
     let file = File::create(&filename)?;
     let mut writer = BufWriter::new(file);
 

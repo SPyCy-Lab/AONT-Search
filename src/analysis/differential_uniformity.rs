@@ -5,8 +5,8 @@ use std::fs::OpenOptions;
 use std::io::{BufWriter, Error, ErrorKind, Write};
 
 use crate::field::FiniteFieldOps;
-use crate::hamming::generate_tuples;
-use crate::mapping_io::{parse_aont_mappings, validate_complete_mapping};
+use crate::analysis::hamming::generate_tuples;
+use crate::io::mapping_io::{parse_aont_mappings, validate_complete_mapping};
 use crate::types::{Mapping, Tuple};
 
 #[derive(Debug, Clone)]
@@ -131,6 +131,7 @@ pub fn analyze_nonlinear_differential_uniformity(
         .len();
     let all_vectors = generate_tuples(s, q);
 
+    crate::io::ensure_parent_dir(output_path)?;
     let output_file = OpenOptions::new()
         .create(true)
         .write(true)
@@ -185,7 +186,7 @@ pub fn analyze_default_nonlinear_file(
 ) -> std::io::Result<Vec<DifferentialUniformityResult>> {
     analyze_nonlinear_differential_uniformity(
         field,
-        "nonlinear.txt",
-        "nonlinear_differential_uniformity.txt",
+        "output/nonlinear.txt",
+        "output/nonlinear_differential_uniformity.txt",
     )
 }

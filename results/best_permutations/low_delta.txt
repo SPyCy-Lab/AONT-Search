@@ -1,5 +1,4 @@
-In this file we list the permutations that resulted in the lowest delta, 
-all permutations were found by running the randomized search.
+In this file we list the permutations that resulted in the lowest delta.
 
 \\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\
 

@@ -8,7 +8,7 @@ use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 
 use crate::config::SearchConfig;
-use crate::search::feasible_candidates_at_level;
+use crate::search::search::feasible_candidates_at_level;
 use crate::types::{Tuple, TupleMap, TupleSet};
 
 pub struct ProgressTracker {

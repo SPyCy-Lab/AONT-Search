@@ -667,7 +667,7 @@ pub fn metal_flat_verify(
 
     let source =
         include_str!(
-            "metal_flat_verifier.metal"
+            "../../kernels/metal/metal_flat_verifier.metal"
         );
 
 

@@ -1,7 +1,7 @@
 /// Used to check if all NLAONTs are column-wise permutations of Linear AONTs.
 use std::collections::HashMap;
 
-use crate::mapping_io::parse_aont_mappings;
+use crate::io::mapping_io::parse_aont_mappings;
 use crate::types::Mapping;
 
 /// Summary returned by the column-wise equivalence checker.
